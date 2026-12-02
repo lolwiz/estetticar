@@ -1,7 +1,7 @@
 /* EstettiCar – modo offline.
    A cada atualização do site no GitHub, aumente o número da VERSAO abaixo. */
-const VERSAO = 'ec-v1';
-const ARQUIVOS = ['./', 'index.html', 'app.js?v=1', 'config.js?v=1', 'manifest.json', 'logo.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
+const VERSAO = 'ec-v2';
+const ARQUIVOS = ['./', 'index.html', 'app.js?v=2', 'config.js?v=2', 'manifest.json', 'logo.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSAO).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
 });

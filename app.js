@@ -1,10 +1,12 @@
 /* EstettiCar Estética Automotiva – Agenda e Financeiro
-   Dados sincronizados num repositório PRIVADO do GitHub (arquivo estetticar-dados.json). */
+   Dados sincronizados num repositório PRIVADO do GitHub (arquivo estetticar-dados.json).
+   Usuários: ADM (somente visualização, senha no config.js) e João Paulo (cria a própria senha no 1º acesso). */
 'use strict';
-const VERSAO_APP = 'v1';
+const VERSAO_APP = 'v2';
 const $ = id => document.getElementById(id);
 const LS = 'ec_';
 const MODS = ['Débito'].concat(Array.from({ length: 12 }, (_, i) => 'Crédito ' + (i + 1) + 'x'));
+const NOME_USER = { adm: 'ADM', joao: 'João Paulo' };
 
 /* ===== Tabelas de taxas (editáveis em Valores e taxas) ===== */
 // Mercado Pago Point – Mastercard/Visa, recebimento na hora. Débito, Crédito 1x … 12x.
@@ -65,8 +67,11 @@ const ls = { get: (k, d) => { try { const v = localStorage.getItem(LS + k); retu
 let S = { clientes: [], ag: [], caixa: [], cfg: CFG_PADRAO() };
 let GH = null;              // {user, repo, token}
 let modoLocal = false;
+let USER = null;            // 'adm' | 'joao'
+let appAberto = false;
 let calRef = new Date(); calRef.setDate(1);
 let diaSel = hojeISO();
+const ehAdm = () => USER === 'adm';
 
 function carregarLocal() {
   const d = ls.get('dados', null);
@@ -78,75 +83,62 @@ function normalizar(d) {
   return { clientes: d.clientes || [], ag: d.ag || [], caixa: d.caixa || [], cfg: c };
 }
 function salvarLocal() { ls.set('dados', S); }
-function alterou() {
+function gravarESync() {
   salvarLocal();
   if (!modoLocal) { ls.set('pend', true); mostrarPend(); agendarSync(); }
+}
+function alterou() {
+  if (ehAdm()) { carregarLocal(); renderTudo(); return; } // ADM só visualiza: descarta qualquer mudança
+  gravarESync();
   renderTudo();
 }
 const vivos = arr => arr.filter(x => !x.del);
 const ags = () => vivos(S.ag);
 
-/* ===== Senha / sessão ===== */
+/* ===== Senhas ===== */
 async function sha(txt) {
   try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); }
   catch (e) { let h = 0; for (const ch of txt) h = (h * 31 + ch.charCodeAt(0)) | 0; return 'h' + h; }
 }
-async function chave(senha, sal) {
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(senha), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: sal, iterations: 100000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-}
-const b64e = u8 => btoa(String.fromCharCode(...u8));
-const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function guardarToken(token) {
-  try {
-    const sal = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-    const k = await chave(SENHA_PAINEL, sal);
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(token)));
-    return { sal: b64e(sal), iv: b64e(iv), ct: b64e(ct) };
-  } catch (e) { return { simples: btoa(token) }; }
-}
-async function lerToken(o) {
-  if (!o) return null;
-  if (o.simples) return atob(o.simples);
-  try {
-    const k = await chave(SENHA_PAINEL, b64d(o.sal));
-    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(o.iv) }, k, b64d(o.ct));
-    return new TextDecoder().decode(pt);
-  } catch (e) { return null; }
+const hashSenha = (senha, sal) => sha('estetticar|' + sal + '|' + senha);
+// Valor que identifica a senha atual do usuário (muda quando a senha muda → derruba sessões antigas)
+async function marcaSenha(user) {
+  if (user === 'adm') return sha('adm|' + SENHA_ADM);
+  const sj = S.cfg.senhaJoao; return sj ? sj.hash : null;
 }
 
+/* ===== Início ===== */
 async function iniciar() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
   carregarLocal();
+  const conf = ls.get('github', null);
+  if (!conf) { $('telaGit').classList.remove('hidden'); return; }
+  if (conf.local) modoLocal = true;
+  else {
+    const token = conf.tok && conf.tok.simples ? atob(conf.tok.simples) : null;
+    if (!token) { $('gUser').value = conf.user || ''; $('gRepo').value = conf.repo || 'estetticar-dados'; $('telaGit').classList.remove('hidden'); return; }
+    GH = { user: conf.user, repo: conf.repo, token };
+  }
+  irLogin();
+}
+async function irLogin() {
   const sess = ls.get('sessao', null);
-  if (sess && sess === await sha(SENHA_PAINEL)) return depoisDaSenha();
+  if (sess && sess.user && sess.m && sess.m === await marcaSenha(sess.user)) { USER = sess.user; return abrirApp(); }
   ls.del('sessao');
+  mostrarLogin();
+}
+function mostrarLogin(msg) {
+  ['telaGit', 'telaTroca'].forEach(t => $(t).classList.add('hidden'));
+  $('app').classList.add('hidden');
   $('telaSenha').classList.remove('hidden');
+  $('erroSenha').textContent = msg || '';
   setTimeout(() => $('inSenha').focus(), 100);
 }
-$('formSenha').addEventListener('submit', async e => {
-  e.preventDefault();
-  if ($('inSenha').value !== SENHA_PAINEL) { $('erroSenha').textContent = 'Senha incorreta.'; return; }
-  if ($('chkManter').checked) ls.set('sessao', await sha(SENHA_PAINEL));
-  $('inSenha').value = '';
-  $('telaSenha').classList.add('hidden');
-  depoisDaSenha();
-});
-async function depoisDaSenha() {
-  const conf = ls.get('github', null);
-  if (conf && conf.local) { modoLocal = true; return abrirApp(); }
-  if (conf) {
-    const token = await lerToken(conf.tok);
-    if (token) { GH = { user: conf.user, repo: conf.repo, token }; return abrirApp(); }
-    $('gUser').value = conf.user || ''; $('gRepo').value = conf.repo || 'estetticar-dados';
-    $('erroGit').textContent = 'A senha do painel mudou. Informe o token de novo (só desta vez).';
-  }
-  $('telaGit').classList.remove('hidden');
-}
+
 $('formGit').addEventListener('submit', async e => {
   e.preventDefault();
   $('erroGit').textContent = '';
-  if ($('chkLocal').checked) { ls.set('github', { local: true }); modoLocal = true; $('telaGit').classList.add('hidden'); return abrirApp(); }
+  if ($('chkLocal').checked) { ls.set('github', { local: true }); modoLocal = true; $('telaGit').classList.add('hidden'); return irLogin(); }
   const user = $('gUser').value.trim().replace(/^@/, ''), repo = $('gRepo').value.trim(), token = $('gToken').value.trim();
   if (!user || !repo || !token) { $('erroGit').textContent = 'Preencha os três campos.'; return; }
   $('btnGit').disabled = true; $('btnGit').textContent = 'Conectando…';
@@ -156,15 +148,85 @@ $('formGit').addEventListener('submit', async e => {
     if (r.status === 404) throw new Error('Repositório não encontrado. Confira o usuário, o nome do repositório e se o token tem acesso a ele.');
     if (r.status === 401) throw new Error('Token inválido ou vencido.');
     if (!r.ok) throw new Error('GitHub respondeu ' + r.status + '.');
-    ls.set('github', { user, repo, tok: await guardarToken(token) });
+    ls.set('github', { user, repo, tok: { simples: btoa(token) } });
     $('gToken').value = '';
+    await sincronizar();               // baixa os dados (e a senha do João Paulo) antes do login
     $('telaGit').classList.add('hidden');
-    abrirApp();
+    irLogin();
   } catch (err) {
     GH = null;
-    $('erroGit').textContent = err.message.includes('Failed to fetch') ? 'Sem internet. Tente de novo ou marque "Usar só neste aparelho".' : err.message;
-  } finally { $('btnGit').disabled = false; $('btnGit').textContent = 'Conectar e entrar'; }
+    $('erroGit').textContent = String(err.message).includes('Failed to fetch') ? 'Sem internet. Tente de novo ou marque "Usar só neste aparelho".' : err.message;
+  } finally { $('btnGit').disabled = false; $('btnGit').textContent = 'Conectar'; }
 });
+
+$('formSenha').addEventListener('submit', async e => {
+  e.preventDefault();
+  const user = $('inUser').value, senha = $('inSenha').value;
+  $('erroSenha').textContent = '';
+  if (!senha) { $('erroSenha').textContent = 'Digite a senha.'; return; }
+  $('btnEntrar').disabled = true; $('btnEntrar').textContent = 'Verificando…';
+  try {
+    if (user === 'adm') {
+      if (senha !== SENHA_ADM) { $('erroSenha').textContent = 'Senha incorreta.'; return; }
+      return entrar('adm');
+    }
+    // João Paulo: pega a senha mais recente do GitHub antes de conferir
+    if (!modoLocal && navigator.onLine) { try { await sincronizar(); } catch (x) { } }
+    const sj = S.cfg.senhaJoao;
+    if (sj && sj.hash) {
+      if (await hashSenha(senha, sj.sal) !== sj.hash) { $('erroSenha').textContent = 'Senha incorreta.'; return; }
+      return entrar('joao');
+    }
+    if (senha !== SENHA_INICIAL_JOAO) { $('erroSenha').textContent = 'Senha incorreta. No primeiro acesso, use a senha inicial.'; return; }
+    // primeiro acesso → troca obrigatória
+    USER = 'joao';
+    $('telaSenha').classList.add('hidden');
+    $('telaTroca').classList.remove('hidden');
+    setTimeout(() => $('tNova').focus(), 100);
+  } finally { $('inSenha').value = ''; $('btnEntrar').disabled = false; $('btnEntrar').textContent = 'Entrar'; }
+});
+
+async function definirSenhaJoao(nova) {
+  const sal = uid();
+  S.cfg.senhaJoao = { hash: await hashSenha(nova, sal), sal, em: agora() };
+  S.cfg.upd = agora();
+  gravarESync();
+}
+function validarNova(nova, conf) {
+  if (nova.length < 4) return 'A senha precisa ter pelo menos 4 caracteres.';
+  if (nova !== conf) return 'As duas senhas não são iguais.';
+  if (nova === SENHA_INICIAL_JOAO) return 'Escolha uma senha diferente da senha inicial.';
+  if (nova === SENHA_ADM) return 'Escolha outra senha.';
+  return '';
+}
+$('formTroca').addEventListener('submit', async e => {
+  e.preventDefault();
+  const nova = $('tNova').value, conf = $('tConf').value;
+  const erro = validarNova(nova, conf);
+  if (erro) { $('erroTroca').textContent = erro; return; }
+  await definirSenhaJoao(nova);
+  $('tNova').value = $('tConf').value = '';
+  $('telaTroca').classList.add('hidden');
+  entrar('joao');
+  alert('Senha criada! A partir de agora entre com a sua senha nova.');
+});
+
+async function entrar(user) {
+  USER = user;
+  if ($('chkManter').checked) ls.set('sessao', { user, m: await marcaSenha(user) }); else ls.del('sessao');
+  $('telaSenha').classList.add('hidden');
+  abrirApp();
+}
+// Depois de cada sincronização: se a senha do João Paulo mudou em outro aparelho (ou o ADM redefiniu), sai.
+async function conferirSessao() {
+  if (USER !== 'joao' || !appAberto) return;
+  const sess = ls.get('sessao', null);
+  const atual = await marcaSenha('joao');
+  if (!atual || (sess && sess.m && sess.m !== atual)) {
+    ls.del('sessao'); USER = null; appAberto = false; fecharModal();
+    mostrarLogin(atual ? 'A senha foi alterada. Entre com a senha nova.' : 'A senha foi redefinida pelo ADM. Entre com a senha inicial.');
+  }
+}
 
 /* ===== Sincronização com o GitHub ===== */
 const hdr = () => ({ Authorization: 'Bearer ' + GH.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
@@ -204,44 +266,58 @@ function juntar(loc, rem) {
     cfg: (rem.cfg.upd || 0) > (loc.cfg.upd || 0) ? rem.cfg : loc.cfg
   };
 }
-let syncTimer = null, sincronizando = false, syncDeNovo = false;
+let syncTimer = null, sincronizando = null, syncDeNovo = false;
 function agendarSync(ms = 1500) { clearTimeout(syncTimer); syncTimer = setTimeout(sincronizar, ms); }
-async function sincronizar() {
-  if (modoLocal || !GH) return;
-  if (sincronizando) { syncDeNovo = true; return; }
-  sincronizando = true; selo('🔄 Sincronizando…');
-  try {
-    for (let t = 0; t < 4; t++) {
-      const { sha: s, dados } = await ghLer();
-      const novo = juntar(S, dados);
-      const mudouLocal = JSON.stringify(novo) !== JSON.stringify(S);
-      S = novo; salvarLocal();
-      if (mudouLocal) renderTudo();
-      if (dados && JSON.stringify(normalizar(dados)) === JSON.stringify(novo)) break;
-      if (await ghGravar(novo, s)) break;
+function sincronizar() {
+  if (modoLocal || !GH) return Promise.resolve();
+  if (sincronizando) { syncDeNovo = true; return sincronizando; }
+  sincronizando = (async () => {
+    selo('🔄 Sincronizando…');
+    try {
+      for (let t = 0; t < 4; t++) {
+        const { sha: s, dados } = await ghLer();
+        const novo = juntar(S, dados);
+        const mudouLocal = JSON.stringify(novo) !== JSON.stringify(S);
+        S = novo; salvarLocal();
+        if (mudouLocal) renderTudo();
+        if (dados && JSON.stringify(normalizar(dados)) === JSON.stringify(novo)) break;
+        if (ehAdm() && !ls.get('pend', false)) break;          // ADM não grava nada
+        if (await ghGravar(novo, s)) break;
+      }
+      ls.set('pend', false); mostrarPend();
+      selo('🟢 Sincronizado ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+    } catch (e) {
+      selo(navigator.onLine ? '🔴 Erro ao sincronizar' : '🟡 Sem internet');
+      console.warn(e);
     }
-    ls.set('pend', false); mostrarPend();
-    selo('🟢 Sincronizado ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
-  } catch (e) {
-    selo(navigator.onLine ? '🔴 Erro ao sincronizar' : '🟡 Sem internet');
-    console.warn(e);
-  } finally {
-    sincronizando = false;
+  })();
+  return sincronizando.finally(() => {
+    sincronizando = null;
+    conferirSessao();
     if (syncDeNovo) { syncDeNovo = false; agendarSync(500); }
-  }
+  });
 }
 function selo(t) { $('selo').textContent = t; }
 function mostrarPend() { $('faixaPend').classList.toggle('hidden', modoLocal || !ls.get('pend', false)); }
 
+let ouvintesProntos = false;
 function abrirApp() {
+  appAberto = true;
+  document.body.classList.toggle('so-ver', ehAdm());
   $('app').classList.remove('hidden');
+  $('quem').innerHTML = 'Conectado como <b>' + NOME_USER[USER] + '</b>' + (ehAdm() ? '<br>👁 Somente visualização' : '');
   if (ls.get('ocultar', false)) document.body.classList.add('ocultar');
   atualizarBtnOcultar();
   mostrarPend();
-  if (modoLocal) selo('📱 Só neste aparelho'); else { selo('…'); sincronizar(); setInterval(() => { if (!document.hidden) sincronizar(); }, 30000); }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
-  window.addEventListener('online', () => sincronizar());
-  prepararFiltros();
+  irPara('agenda');
+  if (modoLocal) selo('📱 Só neste aparelho'); else sincronizar();
+  if (!ouvintesProntos) {
+    ouvintesProntos = true;
+    setInterval(() => { if (!document.hidden && appAberto) sincronizar(); }, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && appAberto) sincronizar(); });
+    window.addEventListener('online', () => sincronizar());
+    prepararFiltros();
+  }
   renderTudo();
 }
 
@@ -250,7 +326,36 @@ $('mAtualizar').onclick = () => { fecharPainel(); if (modoLocal) { alert('Este a
 $('mOcultar').onclick = () => { document.body.classList.toggle('ocultar'); ls.set('ocultar', document.body.classList.contains('ocultar')); atualizarBtnOcultar(); fecharPainel(); };
 function atualizarBtnOcultar() { $('mOcultar').textContent = document.body.classList.contains('ocultar') ? '👁 Mostrar valores' : '🙈 Ocultar valores'; }
 $('mSair').onclick = () => { ls.del('sessao'); location.reload(); };
+$('mSenha').onclick = () => { fecharPainel(); trocarMinhaSenha(); };
+$('btnMinhaSenha').onclick = () => trocarMinhaSenha();
 document.addEventListener('pagina', () => renderTudo());
+
+function trocarMinhaSenha() {
+  if (USER !== 'joao') return;
+  modal(`<div class="jan-topo"><h3>🔒 Alterar minha senha</h3><button class="x">✕</button></div>
+    <label>Senha atual</label><input type="password" id="sAtual" autocomplete="current-password">
+    <label>Nova senha (mínimo 4 caracteres)</label><input type="password" id="sNova" autocomplete="new-password">
+    <label>Repita a nova senha</label><input type="password" id="sConf" autocomplete="new-password">
+    <div class="erro" id="sErro"></div>
+    <button class="btn pri full" id="sOk" style="margin-top:8px">💾 Salvar senha</button>`);
+  $('sOk').onclick = async () => {
+    const sj = S.cfg.senhaJoao;
+    if (!sj || await hashSenha($('sAtual').value, sj.sal) !== sj.hash) { $('sErro').textContent = 'Senha atual incorreta.'; return; }
+    const erro = validarNova($('sNova').value, $('sConf').value);
+    if (erro) { $('sErro').textContent = erro; return; }
+    await definirSenhaJoao($('sNova').value);
+    if (ls.get('sessao', null)) ls.set('sessao', { user: 'joao', m: S.cfg.senhaJoao.hash });
+    fecharModal(); renderTudo();
+    alert('Senha alterada! Nos outros aparelhos será pedida a senha nova.');
+  };
+}
+$('btnResetJoao').onclick = () => {
+  if (!ehAdm()) return;
+  if (!confirm('Redefinir a senha do João Paulo?\n\nEle vai sair de todos os aparelhos e entrar de novo com a senha inicial (' + SENHA_INICIAL_JOAO + '), criando uma senha nova.')) return;
+  S.cfg.senhaJoao = null; S.cfg.upd = agora();
+  gravarESync(); renderTudo();
+  alert(modoLocal ? 'Senha redefinida neste aparelho.' : 'Senha redefinida. Vale em todos os aparelhos assim que sincronizar.');
+};
 
 /* ===== Cálculos ===== */
 const totalServ = a => r2((a.servicos || []).reduce((s, x) => s + num(x.valor), 0));
@@ -267,7 +372,7 @@ function rotuloForma(l) { return l.forma === 'Cartão' ? (S.cfg.maq[l.maq]?.nome
 
 /* ===== Render geral ===== */
 function renderTudo() {
-  if ($('app').classList.contains('hidden')) return;
+  if (!appAberto || $('app').classList.contains('hidden')) return;
   const pg = document.querySelector('.pagina.ativa')?.id;
   if (pg === 'pg-agenda') renderAgenda();
   if (pg === 'pg-financeiro') renderFin();
@@ -307,7 +412,6 @@ function renderAgenda() {
   $('cal').innerHTML = h;
   $('cal').querySelectorAll('.dia').forEach(b => b.onclick = () => { diaSel = b.dataset.d; renderAgenda(); abrirDia(diaSel); });
 
-  // resumo semana / mês
   const hoje = new Date(); const iniS = new Date(hoje); iniS.setDate(hoje.getDate() - hoje.getDay()); const fimS = new Date(iniS); fimS.setDate(iniS.getDate() + 6);
   const sI = iso(iniS), sF = iso(fimS), mI = iso(new Date(ano, mes, 1)), mF = iso(new Date(ano, mes + 1, 0));
   const res = (a, b) => {
@@ -322,12 +426,10 @@ function renderAgenda() {
   $('rsSemLiq').textContent = brl(sl) + ' liquidado'; $('rsSemPrev').textContent = 'previsto ' + brl(sp);
   $('rsMesTit').textContent = MESES[mes].toUpperCase(); $('rsMesLiq').textContent = brl(ml) + ' liquidado'; $('rsMesPrev').textContent = 'previsto ' + brl(mp);
 
-  // dia selecionado
   $('selTitulo').textContent = '📋 ' + diaSem(diaSel) + ', ' + br(diaSel);
   $('selLista').innerHTML = linhasAt(m[diaSel] || []) || '<div class="vazio">Nenhum agendamento neste dia.</div>';
   ligarLinhas($('selLista'));
 
-  // comandas em aberto
   const abertas = ags().filter(emAberto).sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora));
   $('cardAbertas').classList.toggle('hidden', !abertas.length);
   $('qtAbertas').textContent = abertas.length;
@@ -335,7 +437,6 @@ function renderAgenda() {
   abertas.forEach(a => { if (a.data !== ult) { ha += `<div class="muted" style="font-weight:700;margin:6px 0 4px">${diaSem(a.data)}, ${br(a.data)}</div>`; ult = a.data; } ha += linhasAt([a]); });
   $('listaAbertas').innerHTML = ha; ligarLinhas($('listaAbertas'));
 
-  // lembretes (amanhã)
   const am = new Date(); am.setDate(am.getDate() + 1); const amI = iso(am);
   $('lemTit').textContent = diaSem(amI) + ', ' + br(amI);
   const lem = (m[amI] || []).filter(a => !estaFechado(a));
@@ -343,7 +444,6 @@ function renderAgenda() {
       <button class="btn peq ${a.lembrete ? '' : 'pri'}" data-lem="${a.id}">${a.lembrete ? '✓ Enviado' : '💬 Lembrar'}</button></div>`).join('') : '<div class="vazio">Nenhum lembrete para amanhã.</div>';
   $('listaLembretes').querySelectorAll('[data-lem]').forEach(b => b.onclick = () => abrirWhats(achar(b.dataset.lem), 'lembrete'));
 
-  // próximo dia com atendimentos
   const fut = Object.keys(m).filter(k => k > hojeISO() && m[k].some(a => a.status !== 'cancelado')).sort()[0];
   $('listaProximo').innerHTML = fut ? `<div class="muted" style="font-weight:700;margin-bottom:6px">${diaSem(fut)}, ${br(fut)}</div>` + linhasAt(m[fut].filter(a => a.status !== 'cancelado')) : '<div class="vazio">Nenhum agendamento futuro.</div>';
   ligarLinhas($('listaProximo'));
@@ -362,17 +462,19 @@ function linhasAt(lista) {
     if (a.veiculo || a.placa) sub += ' · ' + esc((a.veiculo || '') + ' ' + (a.placa || '')).trim();
     let tags = '';
     if (conc && a.pag) tags += `<span class="tag v">✓ ${V(a.pag.liquido)} líq.</span>`;
+    if (conc && a.pag && ehAdm()) tags += `<span class="tag">${esc(a.pag.linhas.map(rotuloForma).join(' + '))}</span>`;
     if (falt) tags += '<span class="tag r">Faltou</span>';
     if (canc) tags += '<span class="tag r">Cancelado</span>';
     if (emAberto(a)) tags += '<span class="tag r">💰 Em aberto</span>';
     if (a.pronto) tags += '<span class="tag">🚗 Avisado</span>';
+    const editar = ehAdm() ? '' : `
+        <button class="ic ok ${conc ? 'marcado' : ''}" data-ok="${a.id}" ${fech ? 'disabled' : ''} title="Compareceu / pagar">✓</button>
+        <button class="ic no ${falt ? 'marcado' : ''}" data-no="${a.id}" ${fech ? 'disabled' : ''} title="Não compareceu">✗</button>
+        <button class="ic" data-ed="${a.id}" ${falt || canc ? 'disabled' : ''} title="${conc ? 'Editar valores e pagamento' : 'Editar'}">✏️</button>`;
     return `<div class="linha-at ${emAberto(a) ? 'aberta' : ''}">
       <span class="hora">${esc(a.hora)}</span>
       <div class="info"><b>${esc(a.cliente)}</b><small>${sub}</small>${tags ? '<div>' + tags + '</div>' : ''}</div>
-      <div class="acoes">
-        <button class="ic ok ${conc ? 'marcado' : ''}" data-ok="${a.id}" ${fech ? 'disabled' : ''} title="Compareceu / pagar">✓</button>
-        <button class="ic no ${falt ? 'marcado' : ''}" data-no="${a.id}" ${fech ? 'disabled' : ''} title="Não compareceu">✗</button>
-        <button class="ic" data-ed="${a.id}" ${falt || canc ? 'disabled' : ''} title="${conc ? 'Editar valores e pagamento' : 'Editar'}">✏️</button>
+      <div class="acoes">${editar}
         <button class="ic" data-wa="${a.id}" ${falt || canc ? 'disabled' : ''} title="Avisar que está pronto">🚗</button>
       </div></div>`;
   }).join('');
@@ -401,16 +503,17 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharModal(
 function abrirDia(d) {
   const l = (porDia()[d] || []);
   const m = modal(`<div class="jan-topo"><h3>📅 ${diaSem(d)}, ${br(d)}</h3><button class="x">✕</button></div>
-    <div class="muted" style="margin-bottom:8px">✓ compareceu/pagar · ✗ não compareceu · ✏️ editar · 🚗 avisar que está pronto</div>
+    <div class="muted" style="margin-bottom:8px">${ehAdm() ? '👁 Somente visualização · 🚗 avisar que está pronto' : '✓ compareceu/pagar · ✗ não compareceu · ✏️ editar · 🚗 avisar que está pronto'}</div>
     <div id="dLista">${linhasAt(l) || '<div class="vazio">Nenhum agendamento neste dia.</div>'}</div>
-    <button class="btn pri full" id="dNovo">➕ Agendar neste dia</button>`);
+    ${ehAdm() ? '' : '<button class="btn pri full" id="dNovo">➕ Agendar neste dia</button>'}`);
   ligarLinhas(m);
-  $('dNovo').onclick = () => abrirAgendamento(null, d);
+  if (!ehAdm()) $('dNovo').onclick = () => abrirAgendamento(null, d);
 }
 
 /* ----- Agendamento ----- */
 function opcoesServ(sel) { return S.cfg.servicos.map(s => `<option ${s.nome === sel ? 'selected' : ''}>${esc(s.nome)}</option>`).join('') + (sel && !S.cfg.servicos.some(s => s.nome === sel) ? `<option selected>${esc(sel)}</option>` : ''); }
 function abrirAgendamento(a, dia) {
+  if (ehAdm()) return;
   const novo = !a;
   a = a || { data: dia || hojeISO(), hora: '', cliente: '', tel: '', veiculo: '', placa: '', servicos: [{ nome: S.cfg.servicos[0]?.nome || '', valor: S.cfg.servicos[0]?.valor || 0 }], obs: '' };
   modal(`<div class="jan-topo"><h3>${novo ? '➕ Novo agendamento' : '✏️ Editar agendamento'}</h3><button class="x">✕</button></div>
@@ -445,7 +548,6 @@ function abrirAgendamento(a, dia) {
   };
   desenha();
   $('aAddServ').onclick = () => { const s = S.cfg.servicos[0] || { nome: '', valor: 0 }; serv.push({ nome: s.nome, valor: s.valor }); desenha(); };
-  // sugestão de clientes já cadastrados
   $('aCli').oninput = () => {
     const q = $('aCli').value.trim().toLowerCase();
     const l = q.length < 2 ? [] : vivos(S.clientes).filter(c => c.nome.toLowerCase().includes(q)).slice(0, 6);
@@ -460,7 +562,7 @@ function abrirAgendamento(a, dia) {
     if (!d.servicos.length) { $('aErro').textContent = 'Escolha pelo menos um serviço.'; return; }
     const choque = ags().find(x => x.id !== a.id && x.data === d.data && x.hora === d.hora && x.status !== 'cancelado');
     if (choque && !confirm(`Já existe ${choque.cliente} às ${d.hora} neste dia. Agendar mesmo assim?`)) return;
-    if (novo) { a = Object.assign({ id: uid(), status: 'pendente' }, d); S.ag.push(a); } else Object.assign(a, d);
+    if (novo) { a = Object.assign({ id: uid(), status: 'pendente', por: USER }, d); S.ag.push(a); } else Object.assign(a, d);
     a.upd = agora();
     salvarCliente(d);
     diaSel = d.data; calRef = dt(d.data); calRef.setDate(1);
@@ -488,6 +590,7 @@ function sucessoAgendamento(a) {
 
 /* ----- Pagamento (✓ compareceu) ----- */
 function abrirPagamento(a) {
+  if (ehAdm()) return;
   const ed = a.status === 'concluido' && a.pag;
   const p = ed ? JSON.parse(JSON.stringify(a.pag)) : { valor: totalServ(a), desconto: 0, linhas: [{ forma: 'Pix', maq: 'mp', mod: 'Débito', valor: totalServ(a) }], dataPag: a.data };
   modal(`<div class="jan-topo"><h3>💰 ${ed ? 'Editar pagamento' : 'Confirmar atendimento'}</h3><button class="x">✕</button></div>
@@ -552,7 +655,7 @@ function abrirPagamento(a) {
     if (Math.abs(c.soma - cob) > 0.009 && !confirm(`A soma das formas (${brl(c.soma)}) é diferente do cobrado (${brl(cob)}). Salvar assim mesmo?`)) return;
     a.pag = { valor: r2(num($('pVal').value)), desconto: r2(num($('pDesc').value)), bruto: c.soma, taxas: c.taxas, liquido: c.liq, dataPag: $('pData').value || a.data,
       linhas: p.linhas.map(l => ({ forma: l.forma, maq: l.forma === 'Cartão' ? l.maq : '', mod: l.forma === 'Cartão' ? l.mod : '', valor: r2(num(l.valor)), taxaPct: l.taxaPct, taxa: l.taxa })) };
-    a.status = 'concluido'; a.upd = agora();
+    a.status = 'concluido'; a.upd = agora(); a.fechadoPor = USER;
     fecharModal(); alterou();
   };
 }
@@ -566,7 +669,6 @@ function foneWa(t) { let d = String(t || '').replace(/\D/g, ''); if (!d) return 
 function abrirWhats(a, tipo) {
   const txt = preencherMsg(tipo === 'pronto' ? S.cfg.msgPronto : S.cfg.msgLembrete, a);
   const fone = foneWa(a.tel);
-  const link = 'https://wa.me/' + fone + '?text=' + encodeURIComponent(txt);
   modal(`<div class="jan-topo"><h3>${tipo === 'pronto' ? '🚗 Avisar que está pronto' : '💬 Lembrete'}</h3><button class="x">✕</button></div>
     <div class="muted">${esc(a.cliente)} ${a.tel ? '· ' + esc(a.tel) : '· <b style="color:#d23b3b">sem telefone</b>'}</div>
     <textarea id="wTxt" rows="7" style="margin-top:8px">${esc(txt)}</textarea>
@@ -575,7 +677,7 @@ function abrirWhats(a, tipo) {
       <button class="btn pri" id="wAbr" style="flex:1" ${fone ? '' : 'disabled'}>💬 Abrir conversa</button>
       <button class="btn roxo" id="wComp" style="flex:1">📤 Compartilhar</button>
     </div>`);
-  const marca = () => { if (tipo === 'pronto') a.pronto = true; else a.lembrete = true; a.upd = agora(); alterou(); };
+  const marca = () => { if (ehAdm()) return; if (tipo === 'pronto') a.pronto = true; else a.lembrete = true; a.upd = agora(); alterou(); };
   $('wCop').onclick = async () => { try { await navigator.clipboard.writeText($('wTxt').value); } catch (e) { $('wTxt').select(); document.execCommand('copy'); } $('wCop').textContent = '✓ Copiado'; marca(); };
   $('wAbr').onclick = () => { window.open('https://wa.me/' + fone + '?text=' + encodeURIComponent($('wTxt').value), '_blank'); marca(); fecharModal(); };
   $('wComp').onclick = async () => { if (navigator.share) { try { await navigator.share({ text: $('wTxt').value }); marca(); fecharModal(); } catch (e) { } } else alert('Este aparelho não tem a opção Compartilhar. Use Copiar.'); };
@@ -662,13 +764,13 @@ function renderCaixa() {
   $('tabCaixa').innerHTML = '<tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="num">Valor</th><th></th></tr>' +
     (doMes.map(c => `<tr><td>${brCurto(c.data)}</td><td>${esc(c.desc || '')}${c.auto ? ' <span class="tag v">auto</span>' : ''}</td><td>${esc(c.cat || (c.tipo === 'ajuste' ? 'Ajuste de saldo' : ''))}</td>
       <td class="num" style="color:${sinal(c) < 0 ? 'var(--verm)' : 'var(--verde)'}">${sinal(c) < 0 ? '−' : '+'} ${V(Math.abs(c.valor))}</td>
-      <td>${c.auto ? '' : `<button class="ic no" data-dc="${c.id}" title="Excluir">🗑</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="vazio">Nenhum movimento.</td></tr>');
+      <td>${c.auto || ehAdm() ? '' : `<button class="ic no" data-dc="${c.id}" title="Excluir">🗑</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="vazio">Nenhum movimento.</td></tr>');
   $('tabCaixa').querySelectorAll('[data-dc]').forEach(b => b.onclick = () => { if (!confirm('Excluir este lançamento?')) return; const c = S.caixa.find(x => x.id === b.dataset.dc); c.del = true; c.upd = agora(); alterou(); });
 }
 $('cxSalvar').onclick = () => {
   const v = num($('cxValor').value);
   if (v <= 0) { alert('Informe o valor.'); return; }
-  S.caixa.push({ id: uid(), tipo: $('cxTipo').value, data: $('cxData').value || hojeISO(), cat: $('cxCat').value, desc: $('cxDesc').value.trim() || $('cxCat').value, valor: r2(v), upd: agora() });
+  S.caixa.push({ id: uid(), tipo: $('cxTipo').value, data: $('cxData').value || hojeISO(), cat: $('cxCat').value, desc: $('cxDesc').value.trim() || $('cxCat').value, valor: r2(v), upd: agora(), por: USER });
   $('cxValor').value = ''; $('cxDesc').value = ''; alterou();
 };
 $('cxAjuste').onclick = () => {
@@ -676,14 +778,19 @@ $('cxAjuste').onclick = () => {
   const r = prompt('Saldo atual no painel: ' + brl(saldo) + '\nQuanto tem de verdade no caixa agora? (R$)');
   if (r === null) return;
   const dif = r2(num(r) - saldo); if (!dif) return;
-  S.caixa.push({ id: uid(), tipo: 'ajuste', data: hojeISO(), cat: 'Ajuste de saldo', desc: 'Ajuste de saldo (' + brl(saldo) + ' → ' + brl(num(r)) + ')', valor: dif, upd: agora() });
+  S.caixa.push({ id: uid(), tipo: 'ajuste', data: hojeISO(), cat: 'Ajuste de saldo', desc: 'Ajuste de saldo (' + brl(saldo) + ' → ' + brl(num(r)) + ')', valor: dif, upd: agora(), por: USER });
   alterou();
 };
 
 /* ===== VALORES E TAXAS ===== */
 function mudouCfg() { S.cfg.upd = agora(); alterou(); }
 function renderValores() {
-  $('listaServicos').innerHTML = S.cfg.servicos.map((s, i) => `<div class="serv-lin"><input data-sn="${i}" value="${esc(s.nome)}"><input data-sv="${i}" inputmode="decimal" value="${String(s.valor).replace('.', ',')}"><button class="ic no" data-sd="${i}" title="Remover">✕</button></div>`).join('');
+  const sj = S.cfg.senhaJoao;
+  $('infoUsuarios').innerHTML = `<b>ADM</b> – somente visualização (senha no config.js, linha 6).<br>
+    <b>João Paulo</b> – ${sj ? 'senha própria criada em ' + new Date(sj.em).toLocaleDateString('pt-BR') + '.' : '<span style="color:var(--verm)">ainda não criou a senha</span> (entra com a senha inicial e cria a dele no primeiro acesso).'}`;
+  $('btnResetJoao').disabled = !sj;
+
+  $('listaServicos').innerHTML = S.cfg.servicos.map((s, i) => `<div class="serv-lin"><input data-sn="${i}" value="${esc(s.nome)}"><input data-sv="${i}" inputmode="decimal" value="${String(s.valor).replace('.', ',')}"><button class="ic no edita" data-sd="${i}" title="Remover">✕</button></div>`).join('');
   const L = $('listaServicos');
   L.querySelectorAll('[data-sn]').forEach(el => el.onchange = () => { if (el.value.trim()) { S.cfg.servicos[el.dataset.sn].nome = el.value.trim(); mudouCfg(); } });
   L.querySelectorAll('[data-sv]').forEach(el => el.onchange = () => { S.cfg.servicos[el.dataset.sv].valor = r2(num(el.value)); mudouCfg(); });
@@ -692,11 +799,11 @@ function renderValores() {
   const tabTaxas = k => `<div class="tx-grid">${MODS.map(m => `<div><label>${m}</label><input data-tx="${k}|${m}" inputmode="decimal" value="${S.cfg.maq[k].taxas[m] === null || S.cfg.maq[k].taxas[m] === undefined ? '' : String(S.cfg.maq[k].taxas[m]).replace('.', ',')}" placeholder="—"></div>`).join('')}</div>`;
   $('cardMaqMP').innerHTML = `<h3>🏧 Maquininha Mercado Pago (Point)</h3>
     <div class="muted">Taxas em %, Mastercard/Visa, recebimento na hora. O Mercado Pago muda a taxa conforme o faturamento do mês anterior.</div>
-    <div class="row" style="margin:10px 0"><select id="mpFaixa" style="flex:1">${Object.entries(TAB_MP).map(([k, f]) => `<option value="${k}" ${S.cfg.maq.mp.faixa === k ? 'selected' : ''}>${f.nome}</option>`).join('')}</select>
+    <div class="row edita" style="margin:10px 0"><select id="mpFaixa" style="flex:1">${Object.entries(TAB_MP).map(([k, f]) => `<option value="${k}" ${S.cfg.maq.mp.faixa === k ? 'selected' : ''}>${f.nome}</option>`).join('')}</select>
     <button class="btn roxo" id="mpAplicar">Aplicar tabela</button></div>${tabTaxas('mp')}`;
   $('cardMaqSic').innerHTML = `<h3>🏧 Maquininha Sicredi</h3>
     <div class="muted">O Sicredi não publica tabela: a taxa é negociada com a cooperativa. Os valores abaixo são uma <b>referência</b> (simulação para R$ 5 mil/mês). Troque pelas taxas do seu contrato.</div>
-    <div class="row" style="margin:10px 0"><button class="btn roxo" id="sicRef">Usar referência</button><button class="btn" id="sicLimpar">Limpar taxas</button></div>${tabTaxas('sicredi')}`;
+    <div class="row edita" style="margin:10px 0"><button class="btn roxo" id="sicRef">Usar referência</button><button class="btn" id="sicLimpar">Limpar taxas</button></div>${tabTaxas('sicredi')}`;
   document.querySelectorAll('[data-tx]').forEach(el => el.onchange = () => { const [k, m] = el.dataset.tx.split('|'); S.cfg.maq[k].taxas[m] = el.value.trim() === '' ? null : num(el.value); if (k === 'mp') S.cfg.maq.mp.faixa = 'manual'; mudouCfg(); });
   $('mpAplicar').onclick = () => { const k = $('mpFaixa').value; if (!confirm('Aplicar a tabela "' + TAB_MP[k].nome + '"? Os atendimentos já fechados não mudam.')) return; S.cfg.maq.mp.taxas = tabObj(TAB_MP[k].t); S.cfg.maq.mp.faixa = k; mudouCfg(); };
   $('sicRef').onclick = () => { if (confirm('Usar as taxas de referência do Sicredi?')) { S.cfg.maq.sicredi.taxas = tabObj(TAB_SIC); mudouCfg(); } };
@@ -704,6 +811,8 @@ function renderValores() {
 
   if (document.activeElement !== $('msgLem')) $('msgLem').value = S.cfg.msgLembrete;
   if (document.activeElement !== $('msgPronto')) $('msgPronto').value = S.cfg.msgPronto;
+  // ADM: campos travados
+  $('pg-valores').querySelectorAll('#listaServicos input, #cardMaqMP input, #cardMaqSic input, #msgLem, #msgPronto').forEach(el => el.disabled = ehAdm());
   const conf = ls.get('github', {});
   $('infoAparelho').innerHTML = modoLocal ? 'Modo <b>só neste aparelho</b>: os dados não sincronizam.' : `Sincronizando com <b>${esc(conf.user)}/${esc(conf.repo)}</b> · arquivo ${esc(ARQUIVO_DADOS)}<br>Versão do painel: ${VERSAO_APP}`;
 }
@@ -713,7 +822,7 @@ $('addServ').onclick = () => {
   S.cfg.servicos.push({ nome: n, valor: r2(num($('novoServValor').value)) }); $('novoServNome').value = ''; $('novoServValor').value = ''; mudouCfg();
 };
 $('salvarMsgs').onclick = () => { S.cfg.msgLembrete = $('msgLem').value; S.cfg.msgPronto = $('msgPronto').value; mudouCfg(); alert('Mensagens salvas.'); };
-$('btnBackup').onclick = () => baixar('EstettiCar_backup_' + hojeISO() + '.json', JSON.stringify(S, null, 1), 'application/json');
+$('btnBackup').onclick = () => { const c = JSON.parse(JSON.stringify(S)); delete c.cfg.senhaJoao; baixar('EstettiCar_backup_' + hojeISO() + '.json', JSON.stringify(c, null, 1), 'application/json'); };
 $('btnDesconectar').onclick = () => {
   if (!modoLocal && ls.get('pend', false) && !confirm('Há alterações ainda não enviadas ao GitHub. Desconectar mesmo assim? Elas ficam só neste aparelho.')) return;
   if (!confirm('Desconectar este aparelho? Na próxima entrada será pedido o token de novo.')) return;
