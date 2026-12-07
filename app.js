@@ -1,6 +1,6 @@
 /* EstettiCar Estética Automotiva - v3: edição e reabertura do Caixa integradas */
 'use strict';
-const VERSAO_APP='v3.3', $=id=>document.getElementById(id), LS='ec_';
+const VERSAO_APP='v3.4', $=id=>document.getElementById(id), LS='ec_';
 const MODS=['Débito',...Array.from({length:12},(_,i)=>'Crédito '+(i+1)+'x')];
 const NOME_USER={adm:'ADM',joao:'João Paulo'};
 const TAB_MP={ate3:{nome:'Até R$ 3 mil/mês',t:[1.69,3.86,10.86,12.24,13.59,15.29,16.22,17.94,19.23,20.17,20.29,20.33,20.39]},'3a6':{nome:'R$ 3 mil a R$ 6 mil/mês',t:[1.39,3.34,7.38,8.97,9.63,10.76,11.18,12.14,12.19,12.23,12.29,12.32,12.38]},'6a10':{nome:'R$ 6 mil a R$ 10 mil/mês',t:[1.32,3.25,7.18,8.56,9.44,10.52,11.17,12.08,12.14,12.19,12.23,12.29,12.35]},'10a20':{nome:'R$ 10 mil a R$ 20 mil/mês (PJ)',t:[1.22,3.02,6.59,8.19,8.89,9.91,11.10,11.47,11.51,11.59,11.64,11.69,11.73]},'20a50':{nome:'R$ 20 mil a R$ 50 mil/mês (PJ)',t:[1.19,2.85,6.54,8.14,8.84,9.86,10.79,10.96,10.97,10.98,10.99,11.29,11.51]},'50a100':{nome:'R$ 50 mil a R$ 100 mil/mês (PJ)',t:[1.16,2.82,6.51,8.06,8.75,9.76,10.72,10.85,10.86,10.87,10.88,11.21,11.47]}};
@@ -58,6 +58,20 @@ function abrirApp(){appAberto=true;document.body.classList.toggle('so-ver',ehAdm
 $('mAtualizar').onclick=()=>{fecharPainel();if(!modoLocal)sincronizar();};
 $('mOcultar').onclick=()=>{document.body.classList.toggle('ocultar');ls.set('ocultar',document.body.classList.contains('ocultar'));atualizarBtnOcultar();fecharPainel();};
 function atualizarBtnOcultar(){$('mOcultar').textContent=document.body.classList.contains('ocultar')?'👁 Mostrar valores':'🙈 Ocultar valores';}
+// Menu: ícone de saída compatível com celulares e versão sempre vinculada ao app.js publicado.
+function atualizarIdentidadeMenu(){
+  const sair=$('mSair');
+  if(sair){
+    sair.textContent='';
+    const ic=document.createElement('span');
+    ic.textContent='↪'; ic.setAttribute('aria-hidden','true');
+    ic.style.cssText='font-size:23px;line-height:1;display:inline-block;width:24px;text-align:center;font-weight:700';
+    sair.append(ic,document.createTextNode(' Sair'));
+  }
+  const rodape=document.querySelector('#painel .painel-rodape');
+  if(rodape){rodape.innerHTML='EstettiCar Estética Automotiva<br>Versão '+esc(VERSAO_APP);}
+}
+atualizarIdentidadeMenu();
 $('mSair').onclick=()=>{ls.del('sessao');location.reload();};$('mSenha').onclick=()=>{fecharPainel();trocarMinhaSenha();};$('btnMinhaSenha').onclick=trocarMinhaSenha;
 document.addEventListener('pagina',renderTudo);
 function modal(html){$('modais').innerHTML=`<div class="modal" id="mdl"><div class="jan">${html}</div></div>`;$('mdl').onclick=e=>{if(e.target.id==='mdl')fecharModal();};$('mdl').querySelectorAll('.x').forEach(b=>b.onclick=fecharModal);return $('mdl');}
