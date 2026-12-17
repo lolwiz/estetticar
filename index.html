@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
+<meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#121214">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -242,20 +243,21 @@ footer.rodape span{color:var(--verde2)}
     </select>
     <label for="inSenha">Senha</label>
     <input type="password" id="inSenha" autocomplete="current-password">
+    <div class="muted" style="margin-top:6px">João Paulo: se você recebeu um código temporário do ADM, digite o código no campo Senha.</div>
     <div class="chk"><input type="checkbox" id="chkManter" checked><span>Manter conectado neste aparelho</span></div>
     <button class="btn pri full" type="submit" id="btnEntrar">Entrar</button>
     <div class="erro" id="erroSenha"></div>
   </form>
 </section>
 
-<!-- ===== Troca de senha obrigatória (João Paulo, primeiro acesso) ===== -->
+<!-- ===== Criação de senha (primeiro acesso do ADM ou do João Paulo) ===== -->
 <section id="telaTroca" class="tela-entrada hidden">
   <form class="caixa-entrada" id="formTroca" autocomplete="off">
     <img src="logo.png" alt="EstettiCar">
-    <h1>Olá, João Paulo! 👋</h1>
-    <h2>Primeiro acesso</h2>
-    <p>Crie a sua senha. Ela vale em todos os aparelhos e a senha inicial deixa de funcionar.</p>
-    <label for="tNova">Nova senha (mínimo 4 caracteres)</label>
+    <h1 id="trocaTitulo">Olá, João Paulo! 👋</h1>
+    <h2 id="trocaSub">Primeiro acesso</h2>
+    <p id="trocaTexto">Crie a sua senha. Ela vale em todos os aparelhos e o código temporário deixa de funcionar.</p>
+    <label for="tNova">Nova senha (mínimo 8 caracteres)</label>
     <input type="password" id="tNova" autocomplete="new-password">
     <label for="tConf">Repita a nova senha</label>
     <input type="password" id="tConf" autocomplete="new-password">
@@ -282,7 +284,7 @@ footer.rodape span{color:var(--verde2)}
     <div class="painel-sec">OPÇÕES</div>
     <button type="button" class="item-menu" id="mAtualizar">🔄 Atualizar dados</button>
     <button type="button" class="item-menu" id="mOcultar">🙈 Ocultar valores</button>
-    <button type="button" class="item-menu so-joao" id="mSenha">🔒 Alterar minha senha</button>
+    <button type="button" class="item-menu" id="mSenha">🔒 Alterar minha senha</button>
     <button type="button" class="item-menu" id="mSair">⏻ Sair</button>
     <div class="painel-rodape">EstettiCar Estética Automotiva<br>Versão v2</div>
   </nav>
@@ -389,7 +391,7 @@ footer.rodape span{color:var(--verde2)}
         <h3>👤 Usuários e senhas</h3>
         <div id="infoUsuarios" class="muted"></div>
         <div class="row" style="margin-top:10px">
-          <button class="btn so-joao" id="btnMinhaSenha">🔒 Alterar minha senha</button>
+          <button class="btn" id="btnMinhaSenha">🔒 Alterar minha senha</button>
           <button class="btn perigo so-adm" id="btnResetJoao">♻️ Redefinir senha do João Paulo</button>
         </div>
       </div>
@@ -460,7 +462,7 @@ footer.rodape span{color:var(--verde2)}
   p.addEventListener('touchend',function(e){if(x0!==null&&x0-e.changedTouches[0].clientX>60)fechar();x0=null;},{passive:true});
 })();
 </script>
-<script src="config.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="config.js?v=3"></script>
+<script src="app.js?v=3.5"></script>
 </body>
 </html>
